@@ -2,54 +2,67 @@
 
 ## Project Overview
 
-This hands-on CloudLabs project demonstrates a controlled release of a Node.js 22 application using Azure App Service deployment slots. I deployed an initial version to production, deployed a new version to a staging slot, validated it before release, swapped staging into production, practised rollback, and tested a 10% canary traffic rule.
+This hands-on SKILL.SCH CloudLabs exercise demonstrates a controlled release of a Node.js 22 application using Azure App Service deployment slots. I deployed Version 1 to production, deployed Version 2 to staging, validated both endpoints, promoted the new version with a slot swap, practised rollback, and tested a 10% canary traffic rule.
 
-**Platform:** SKILL.SCH CloudLabs  
-**Application:** Kora Foods menu (minimal Node.js HTTP application)  
-**Azure region:** Sweden Central  
-**Resource group:** `rg-kora-slots` (deleted after the exercise)
+**Application:** Kora Foods menu — a minimal Node.js HTTP application  
+**Azure hosting:** Linux App Service Plan (Standard S1), Node.js 22 LTS  
+**Region:** Sweden Central  
+**Resource group:** `rg-kora-slots` (deleted and verified absent after the exercise)
 
-## Architecture
+## Repository Contents
 
-The application ran on an Azure Linux App Service Plan (Standard S1) with two deployment environments:
+- `app/v1/`: Node.js source and package metadata for Version 1.
+- `app/v2/`: Node.js source and package metadata for Version 2.
+- `app/README.md`: explains the sample application and how to run it.
+- `PROJECT.md`: detailed Azure CLI command record.
+- `screenshots/`: terminal and Azure evidence captured during the lab.
 
-- **Production slot:** served the live application through the main App Service hostname.
-- **Staging slot:** provided a separate hostname where Version 2 could be deployed and tested before release.
-- **Slot-specific configuration:** the `SLOT_NAME` application setting was configured as a deployment-slot setting, with the value `production` in production and `staging` in staging. This kept the environment label associated with its slot during swaps.
-- **Traffic routing:** App Service traffic routing temporarily directed 10% of requests from the production hostname to staging for the canary exercise.
+The application source is included so reviewers can inspect the two versions. The app is intentionally minimal: each version returns its version label and the `SLOT_NAME` environment setting. It is a release-demonstration app, not a production menu service.
 
-The app returned a simple version string and its slot label. This made it possible to distinguish which version and slot handled each test request.
+## Architecture and Slot Configuration
 
-## Release Strategy and Implementation
+The Azure App Service hosted two deployment environments:
 
-### 1. Provision the application
+- **Production:** the main App Service hostname initially served Version 1.
+- **Staging:** a separate slot hostname used to deploy and test Version 2 before release.
 
-Created the resource group, Linux App Service Plan and Node.js 22 Web App using Azure CLI. Version 1 was packaged as a ZIP deployment and deployed to the production slot.
+I created the staging slot using the production app's configuration as its starting point. I configured an application setting named `SLOT_NAME` separately for each slot and marked it as a slot-specific setting:
 
-### 2. Create and configure staging
+- Production slot: `SLOT_NAME=production`
+- Staging slot: `SLOT_NAME=staging`
 
-Created a staging deployment slot using the production configuration as its starting point. Configured `SLOT_NAME` separately on production and staging and marked it as a slot-specific setting.
+This setting is intended to remain with its slot during a swap, so the application response identifies the environment currently serving it.
 
-### 3. Deploy and validate Version 2
+## Release and Rollback Procedure
 
-Packaged Version 2 and deployed it to staging. Before swapping, I used HTTP smoke tests against both hostnames:
+### 1. Build and deploy the initial version
+
+Created the resource group and Linux App Service Plan, created the Node.js 22 Web App, packaged the application files as a ZIP archive, and deployed Version 1 to production.
+
+### 2. Create staging and configure slot settings
+
+Created the staging deployment slot from the production configuration. Set the slot-specific `SLOT_NAME` values and verified the settings on both slots.
+
+### 3. Deploy Version 2 to staging and validate before release
+
+Deployed the Version 2 ZIP package to the staging slot. Before swapping, I ran HTTP smoke tests against both slot hostnames:
 
 - Production returned `Kora Foods menu v1 | slot: production`.
 - Staging returned `Kora Foods menu v2 | slot: staging`.
 
-This confirmed that the new version was running in staging while the existing version remained in production.
+This confirmed the candidate version was responding on staging while Version 1 continued to respond on production.
 
-### 4. Release with a slot swap
+### 4. Promote staging to production
 
-Used an Azure App Service deployment slot swap to promote staging into production. Checked the production and staging hostnames after the swap to confirm the versions and slot labels.
+Ran the Azure App Service slot swap with staging as the source and production as the target. I then requested both hostnames and checked the version and slot labels to verify the result.
 
 ### 5. Practise rollback
 
-Performed a reverse slot swap to restore Version 1 to production. Verified the application responses again using `curl`. The rollback used the previously deployed slot content rather than rebuilding the application.
+Ran the reverse slot swap to return the previous application version to production. Repeated the HTTP checks to verify the rollback result. This used the version already present in the other slot; it did not require rebuilding the application.
 
-### 6. Run a canary traffic test
+## Canary Traffic Experiment
 
-Deployed Version 2 to staging and configured a 10% traffic-routing rule for staging. Sent 30 requests to the production hostname and counted the returned application versions:
+After restoring the baseline, I deployed Version 2 to staging, configured a 10% traffic-routing rule for staging, and sent 30 requests to the production hostname.
 
 | Response | Requests | Observed share |
 |---|---:|---:|
@@ -57,35 +70,45 @@ Deployed Version 2 to staging and configured a 10% traffic-routing rule for stag
 | Version 2 — staging | 3 | 10% |
 | **Total** | **30** | **100%** |
 
-This small test sample matched the configured 90/10 split. Traffic routing is probabilistic, so a sample of 30 requests is an observation rather than a guarantee of an exact percentage over every set of requests. Cleared the routing rule after the test and verified that the routing configuration returned an empty list.
+The observed sample matched the configured 90/10 split. Traffic routing is probabilistic; 30 requests are a small demonstration sample, not a guarantee that every sample will have an exact split. I cleared the traffic-routing rule and checked that the routing configuration was empty.
 
-## Validation and Health Checks
+## Validation, Health Checks and Scope
 
-I used HTTP smoke tests with `curl` against the production and staging hostnames before and after deployment swaps. The response body exposed the application version and slot label, providing a simple check that the expected build was running in each environment.
+The pre-swap validation in this exercise was a manual HTTP smoke test using `curl` against both production and staging. The response body included the application version and slot label, making it straightforward to see which version responded.
 
-**Scope note:** I did not implement a dedicated health-check endpoint, automated health-probe system, or monitoring alert in this lab. Validation was performed through manual HTTP response checks and the canary request-count test.
+**I did not build a dedicated health-check endpoint, automated warm-up probe, monitoring alert, or CI/CD pipeline in this lab.** The evidence demonstrates manual endpoint validation and a canary request-count experiment. These would be sensible additions in a more production-oriented release pipeline.
 
-## Key Azure CLI Operations
+## Challenges and Resolutions
 
-The full command record, including app creation, slot configuration, ZIP deployment, swaps, traffic routing and cleanup, is documented in [PROJECT.md](PROJECT.md).
+- **Staging initially showed the Azure welcome page:** the slot existed, but the application package had not yet been deployed to it. I deployed the Version 2 ZIP package to staging and tested its hostname again.
+- **Slot label needed rechecking after a swap:** I used the slot-specific `SLOT_NAME` setting and checked the endpoint responses after swaps. During the exercise I restarted the staging slot when its response label needed refreshing, then verified the expected version and label.
+- **Azure CLI did not recognize the traffic-routing `list` subcommand:** I used `az webapp traffic-routing show` instead and confirmed it returned an empty array after clearing the rule.
+- **Git Bash did not have the `zip` utility:** I created deployment ZIP archives with PowerShell `Compress-Archive` and inspected their contents before deployment.
 
-Examples of the key operations:
+## Key Azure CLI Commands
+
+The complete command record, including resource creation, app settings, ZIP deployment, slot swaps, traffic routing and cleanup, is in [PROJECT.md](PROJECT.md).
+
+Core release commands:
 
 ```bash
 az webapp deployment slot create -g rg-kora-slots -n "$APP" --slot staging --configuration-source "$APP"
 
 az webapp deploy -g rg-kora-slots -n "$APP" --slot staging --src-path ~/v2.zip --type zip
 
+# Validate staging and production before swapping
+curl -s "https://$APP-staging.azurewebsites.net"
+curl -s "https://$APP.azurewebsites.net"
+
 az webapp deployment slot swap -g rg-kora-slots -n "$APP" --slot staging --target-slot production
 
 az webapp traffic-routing set -g rg-kora-slots -n "$APP" -d staging=10
-
 az webapp traffic-routing clear -g rg-kora-slots -n "$APP"
 ```
 
 ## Evidence
 
-The screenshots below document the main stages of the exercise.
+Screenshots of the Azure resources, slot configuration, pre-release validation, swap, rollback, canary test and cleanup are stored in [`screenshots/`](screenshots/).
 
 ### Azure resources and initial deployment
 
@@ -115,7 +138,7 @@ The screenshots below document the main stages of the exercise.
 
 ![Azure resource cleanup](screenshots/22-azure-resource-cleanup.png)
 
-The resource group deletion was initiated with `az group delete --yes --no-wait` and later verified with `az group exists -n rg-kora-slots`, which returned `false`.
+The resource-group deletion command was issued asynchronously. I later ran `az group exists -n rg-kora-slots`, which returned `false`, confirming the group was no longer present.
 
 ## Technologies and Tools
 
@@ -131,10 +154,10 @@ The resource group deletion was initiated with `az group delete --yes --no-wait`
 - Deploying application packages to Azure App Service.
 - Separating staging and production environments.
 - Using slot-specific settings to preserve environment configuration.
-- Validating a release with HTTP smoke tests before and after a swap.
+- Validating a candidate release with HTTP smoke tests.
 - Performing blue-green releases and rollback with deployment slots.
 - Configuring and evaluating canary traffic routing.
-- Cleaning up cloud resources after a lab to avoid ongoing charges.
+- Cleaning up cloud resources after a lab.
 
 ## Author
 
